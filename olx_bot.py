@@ -3,7 +3,7 @@
 import json, math, os, re, sys, time
 import requests
 
-NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
 SEEN_FILE = "seen.json"
 REQUIRE_DELIVERY = True      # tylko ogłoszenia z "Przesyłką OLX"
 UNKNOWN_BATTERY_TIER = 0     # brak % baterii w ogłoszeniu: 0 = cena jak dla <80% (ostro), 1 = 80-90%
@@ -125,11 +125,13 @@ def fetch(query, offset):
 
 def notify(d):
     bat = f"{d['battery']}%" if d["battery"] is not None else "brak info (liczone jak <80%)"
-    requests.post("https://ntfy.sh/", json={
+    r = requests.post("https://ntfy.sh/", json={
         "topic": NTFY_TOPIC, "priority": 4, "tags": ["iphone"], "click": d["url"],
         "title": f"{d['model']} – {d['price']:.0f} zł",
         "message": f"Limit wg tabeli: {d['limit']:.0f} zł\nBateria: {bat} | Pamięć: {d['storage']} GB\n{d['url']}",
-    }, timeout=30).raise_for_status()
+    }, timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError(f"ntfy {r.status_code}: {r.text}")
 
 
 def run_once(debug=False):
@@ -169,10 +171,13 @@ def run_once(debug=False):
 if __name__ == "__main__":
     if not NTFY_TOPIC:
         sys.exit("Brak NTFY_TOPIC (ustaw sekret / zmienną środowiskową).")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", NTFY_TOPIC):
+        sys.exit("NTFY_TOPIC może zawierać tylko litery a-z, cyfry, - i _ (bez spacji, max 64 znaki).")
     if "--test" in sys.argv:
         notify(dict(model="iPhone 15 Pro (TEST)", price=1700, limit=1950, battery=88, storage=128,
                     url="https://www.olx.pl"))
-        sys.exit("Wysłano testowe powiadomienie.")
+        print("Wysłano testowe powiadomienie.")
+        sys.exit(0)
     if "--loop" in sys.argv:           # tryb ciągły na własnym komputerze/serwerze
         while True:
             run_once("--debug" in sys.argv)
